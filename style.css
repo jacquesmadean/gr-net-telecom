@@ -38,3 +38,13 @@ input[type=date]{color-scheme:dark;min-width:0;display:block}
 #next{margin-left:auto}
 #ok{max-width:640px;margin:auto;text-align:center}
 #social a{color:var(--cyan)}
+
+/* Espaço fixo para que os campos não saltem durante o preenchimento. */
+#f .aviso{display:block;min-height:1.45em;margin-top:3px;font-size:.83rem;line-height:1.45;color:var(--mut)}
+#f .aviso + label{margin-top:5px}
+#f .aviso.ok{color:#78e5b1}
+#f .aviso.erro{color:#ff9c9c}
+#f .aviso.alerta{color:#ffda8c}
+#f .valido{border-color:#46bb91}
+#f [aria-invalid=true]{border-color:#ff8f8f}
+#err:empty{display:none}

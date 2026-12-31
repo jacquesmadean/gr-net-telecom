@@ -58,15 +58,16 @@ var Cadastro = (() => {
     const v = typeof valor === "string" ? valor : "";
     switch (campo) {
       case "nome":
-        if (!nomeValido(v)) return "Informe nome e sobrenome por extenso, como Ana da Silva.";
+        if (!nomeValido(v)) return "Informe nome e sobrenome por extenso.";
         break;
       case "cpf":
-        if (!cpfValido(v)) return "CPF inválido. Confira os 11 números e os dígitos finais.";
+        if (!cpfValido(v)) return "CPF inválido. Confira os 11 dígitos.";
         break;
       case "nascimento":
+        if (!v) return "Informe a data de nascimento completa.";
         if (!dataReal(v) || v < "1900-01-01" || v > dia)
           return "Informe uma data de nascimento válida a partir de 1900.";
-        if (v > limite(dia)) return "O titular precisa ter 18 anos completos para se cadastrar.";
+        if (v > limite(dia)) return "É preciso ter 18 anos completos.";
         break;
       case "telefone":
         if (!/^(?:[1-9]\d\d{8,9}|\([1-9]\d\) \d{4,5}-\d{4})$/.test(v))
@@ -95,7 +96,8 @@ var Cadastro = (() => {
         if (v.length > 500) return "Use até 500 caracteres.";
         break;
       default:
-        if (!v.trim() || v.length > 200) return "Preencha o campo destacado com até 200 caracteres.";
+        if (!v.trim()) return "Informe " + ({rua: "a rua", numero: "o número ou S/N", bairro: "o bairro", cidade: "a cidade"})[campo] + ".";
+        if (v.length > 200) return "Use até 200 caracteres.";
     }
     return "";
   }
@@ -127,6 +129,7 @@ function selecionar(i) {
   if (!form.hidden) {
     el.plano.value = titulo(planos[i]);
     destacar();
+    validar(el.plano);
   }
   $("#cadastro").scrollIntoView();
 }
@@ -204,39 +207,138 @@ el.telefone.oninput = () => {
   el.telefone.value = n.replace(/^(\d{2})(\d)/, "($1) $2").replace(/(\d{4,5})(\d{4})$/, "$1-$2");
 };
 
-el.cep.oninput = async () => {
-  const cep = digitos(el.cep.value).slice(0, 8);
-  el.cep.value = cep.replace(/(\d{5})(\d)/, "$1-$2");
+const confirmacoes = {
+  nome: "Nome e sobrenome preenchidos.",
+  cpf: "Dígitos do CPF válidos.",
+  nascimento: "Titular com 18 anos ou mais.",
+  telefone: "Telefone com DDD preenchido.",
+  email: "Formato de e-mail válido.",
+  plano: "Plano selecionado.",
+  lgpd: "Autorização marcada."
+};
+
+const avisos = new Map();
+function avisar(campo, estado, texto) {
+  const aviso = avisos.get(campo);
+  const icone = estado === "ok" ? "✓ " : estado === "erro" ? "! " : "";
+  aviso.className = "aviso " + estado;
+  if (aviso.textContent !== icone + texto) aviso.textContent = icone + texto;
+  if (estado === "erro") campo.setAttribute("aria-invalid", "true");
+  else campo.removeAttribute("aria-invalid");
+  campo.classList.toggle("valido", estado === "ok");
+}
+
+function validar(campo, dia) {
+  const valor = campo.type === "checkbox" ? (campo.checked ? "Autorizado" : "") : campo.value;
+  if (campo === el.nascimento && !dia) dia = atualizarLimite();
+  const msg = erro(campo.name, valor, dia);
+  if (msg || !campo.validity.valid) {
+    avisar(campo, "erro", msg || "Confira este campo.");
+    return false;
+  }
+  // A consulta controla o aviso de CEP, inclusive ao sair do campo.
+  if (campo === el.cep) {
+    if (digitos(valor) !== cepConsultado) consultarCep();
+  } else if (valor.trim()) {
+    avisar(campo, "ok", confirmacoes[campo.name] || "Preenchido.");
+  } else {
+    avisar(campo, "", "");
+  }
+  return true;
+}
+
+let consulta, cepConsultado = "";
+const preenchidosPorCep = new Map();
+async function consultarCep() {
+  consulta?.abort();
+  const cep = digitos(el.cep.value);
+  // Se o CEP mudar, preservar os campos editados manualmente.
+  for (const [campo, anterior] of preenchidosPorCep) {
+    if (campo.value === anterior) {
+      campo.value = "";
+      avisar(campo, "", "");
+    }
+  }
+  preenchidosPorCep.clear();
+  cepConsultado = cep;
   if (cep.length !== 8) return;
-  const anteriores = { rua: el.rua.value, bairro: el.bairro.value, cidade: el.cidade.value };
+  const atual = new AbortController();
+  consulta = atual;
+  const timer = setTimeout(() => atual.abort(), 8000);
+  avisar(el.cep, "info", "Consultando CEP…");
   try {
-    const resposta = await fetch("https://viacep.com.br/ws/" + cep + "/json/", {referrerPolicy: "no-referrer"});
+    const resposta = await fetch("https://viacep.com.br/ws/" + cep + "/json/", {
+      referrerPolicy: "no-referrer", signal: atual.signal
+    });
+    if (!resposta.ok) throw new Error("ViaCEP indisponível");
     const dados = await resposta.json();
-    if (dados.erro || digitos(el.cep.value) !== cep || etapa !== 1) return;
+    if (atual !== consulta || digitos(el.cep.value) !== cep) return;
+    if (dados.erro) {
+      avisar(el.cep, "alerta", "CEP não localizado. Confira o número ou preencha o endereço.");
+      return;
+    }
+    if (!dados.localidade) throw new Error("Resposta incompleta");
+    avisar(el.cep, "ok", "CEP localizado.");
+    if (etapa !== 1) return;
     for (const [chave, valor] of [["rua", dados.logradouro], ["bairro", dados.bairro], ["cidade", dados.localidade]]) {
-      if (valor && el[chave].value === anteriores[chave]) el[chave].value = valor;
+      if (valor && !el[chave].value.trim()) {
+        el[chave].value = valor;
+        preenchidosPorCep.set(el[chave], valor);
+        validar(el[chave]);
+      }
     }
   } catch {
-    // Sem consulta de CEP, o preenchimento manual permanece disponível.
+    if (atual === consulta && digitos(el.cep.value) === cep)
+      avisar(el.cep, "alerta", "Consulta indisponível. Preencha o endereço manualmente.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+el.cep.oninput = () => {
+  const cep = digitos(el.cep.value).slice(0, 8);
+  el.cep.value = cep.replace(/(\d{5})(\d)/, "$1-$2");
+  if (cep !== cepConsultado || cep.length !== 8) {
+    avisar(el.cep, "", "");
+    consultarCep();
   }
 };
 
-function limparErro() {
-  const campo = form.querySelector('[aria-invalid="true"]');
-  if (campo) {
-    campo.removeAttribute("aria-invalid");
-    campo.removeAttribute("aria-describedby");
-  }
-  $("#err").textContent = "";
-}
+for (const nome of Object.keys(campos)) {
+  const campo = el[nome];
+  const aviso = document.createElement("small");
+  aviso.id = "aviso-" + nome;
+  aviso.className = "aviso";
+  aviso.setAttribute("role", "status");
+  campo.setAttribute("aria-describedby", aviso.id);
+  campo.closest("label").after(aviso);
+  avisos.set(campo, aviso);
 
-form.addEventListener("input", e => {
-  if (e.target.hasAttribute("aria-invalid")) limparErro();
-});
+  let espera;
+  const conferir = () => {
+    clearTimeout(espera);
+    validar(campo);
+  };
+  campo.addEventListener("blur", conferir);
+  if (campo === el.cep) continue;
+  if (campo.type === "checkbox" || campo.tagName === "SELECT") {
+    campo.addEventListener("change", conferir);
+    continue;
+  }
+  campo.addEventListener("input", evento => {
+    clearTimeout(espera);
+    if (evento.isComposing) return;
+    if (campo === el.cpf && digitos(campo.value).length >= 11) return conferir();
+    if (campo === el.nascimento && campo.value && campo.value >= "1900-01-01") return conferir();
+    avisar(campo, "", "");
+    if (campo.value && campo !== el.cpf && campo !== el.nascimento)
+      espera = setTimeout(conferir, 600);
+  });
+}
 
 function mostrar(indice, focar = true) {
   etapa = indice;
-  limparErro();
+  $("#err").textContent = "";
   etapas.forEach((grupo, i) => grupo.classList.toggle("on", i === etapa));
   form.querySelectorAll(".steps span").forEach((s, i) => s.classList.toggle("on", i <= etapa));
   $("#back").hidden = etapa === 0;
@@ -252,10 +354,8 @@ function mostrar(indice, focar = true) {
 function falha(campo, mensagem) {
   const indice = etapas.findIndex(g => g.contains(campo));
   if (indice >= 0 && etapa !== indice) mostrar(indice, false);
-  limparErro();
-  $("#err").textContent = mensagem;
-  campo.setAttribute("aria-invalid", "true");
-  campo.setAttribute("aria-describedby", "err");
+  $("#err").textContent = "";
+  if (mensagem) avisar(campo, "erro", mensagem);
   campo.focus();
 }
 
@@ -308,16 +408,15 @@ $("#copy").onclick = async () => {
 form.onsubmit = async evento => {
   evento.preventDefault();
   if (enviando || form.hidden || el.site.value) return;
-  limparErro();
+  $("#err").textContent = "";
   el.nome.value = limparNome(el.nome.value);
   const dia = atualizarLimite();
   const dados = Object.fromEntries(new FormData(form));
   dados.lgpd = el.lgpd.checked ? "Autorizado" : "";
   for (const grupo of etapas.slice(0, etapa + 1)) {
     for (const campo of grupo.querySelectorAll("input,select,textarea")) {
-      const msg = erro(campo.name, dados[campo.name], dia);
-      if (msg || !campo.checkValidity()) {
-        falha(campo, msg || "Confira o campo destacado.");
+      if (!validar(campo, dia)) {
+        falha(campo);
         return;
       }
     }
