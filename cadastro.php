@@ -94,20 +94,86 @@ function validar(array $entrada): array
     return $dados;
 }
 
+function configuracaoIndisponivel(string $codigo): void
+{
+    // Códigos fixos, sem dados do cliente, endereços de arquivos ou erros do PHP.
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') responder(503, ['codigo' => $codigo]);
+    error_log('GR Net - ' . $codigo);
+    responder(503);
+}
+
 function senhaSmtp(): string
 {
     $senha = getenv('GERNET_SMTP_PASSWORD');
-    if (is_string($senha) && $senha !== '') return $senha;
-
-    // O subdomínio pode estar em public_html ou numa subpasta dele.
-    $pasta = __DIR__;
-    while (basename($pasta) !== 'public_html' && dirname($pasta) !== $pasta) {
-        $pasta = dirname($pasta);
+    if (!is_string($senha) || $senha === '') {
+        $pasta = __DIR__;
+        while (basename($pasta) !== 'public_html' && dirname($pasta) !== $pasta) {
+            $pasta = dirname($pasta);
+        }
+        if (basename($pasta) !== 'public_html') configuracaoIndisponivel('PASTA');
+        $arquivo = dirname($pasta) . '/gernet-smtp.php';
+        if (!is_file($arquivo) || !is_readable($arquivo)) configuracaoIndisponivel('LEITURA');
+        // Nunca incorporar à resposta texto acidental do arquivo privado.
+        ob_start(static fn($texto) => '');
+        try {
+            $senha = require $arquivo;
+        } catch (Throwable $erro) {
+            $senha = null;
+        } finally {
+            ob_end_clean();
+        }
     }
-    if (basename($pasta) !== 'public_html') return '';
-    $arquivo = dirname($pasta) . '/gernet-smtp.php';
-    $senha = is_readable($arquivo) ? require $arquivo : '';
-    return is_string($senha) ? $senha : '';
+    if (!is_string($senha) || trim($senha) === '' || trim($senha) === 'SUBSTITUA_PELA_SENHA_DA_CAIXA') {
+        configuracaoIndisponivel('FORMATO');
+    }
+    return $senha;
+}
+
+function temCurlSmtp(): bool
+{
+    return function_exists('curl_init') && function_exists('curl_version')
+        && in_array('smtps', curl_version()['protocols'] ?? [], true);
+}
+
+// Usado somente quando o cURL não oferece SMTPS. Nunca repetir uma entrega incerta.
+function enviarComTls(string $mensagem, string $senha): bool
+{
+    $contexto = stream_context_create(['ssl' => [
+        'verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false,
+    ]]);
+    $limite = microtime(true) + 15;
+    $canal = stream_socket_client('ssl://smtp.hostinger.com:465', $erro, $texto, 6, STREAM_CLIENT_CONNECT, $contexto);
+    if (!$canal) return false;
+    try {
+        $trocar = static function (?string $comando, int $codigo) use ($canal, $limite): bool {
+            if (microtime(true) >= $limite) return false;
+            stream_set_timeout($canal, (int)ceil($limite - microtime(true)));
+            if ($comando !== null && fwrite($canal, $comando . "\r\n") !== strlen($comando) + 2) return false;
+            for ($i = 0; $i < 50; $i++) {
+                $restante = $limite - microtime(true);
+                if ($restante <= 0) return false;
+                stream_set_timeout($canal, (int)ceil($restante));
+                $linha = fgets($canal, 1024);
+                if (!$linha || !str_ends_with($linha, "\n") || substr($linha, 0, 3) !== (string)$codigo) return false;
+                if ($linha[3] !== '-') return $linha[3] === ' ' || rtrim($linha) === (string)$codigo;
+            }
+            return false;
+        };
+        // Cabeçalhos fixos e corpo em base64. Nenhum campo é usado como comando SMTP.
+        $ok = $trocar(null, 220)
+            && $trocar('EHLO drjacques.com.br', 250)
+            && $trocar('AUTH LOGIN', 334)
+            && $trocar(base64_encode(REMETENTE), 334)
+            && $trocar(base64_encode($senha), 235)
+            && $trocar('MAIL FROM:<' . REMETENTE . '>', 250)
+            && $trocar('RCPT TO:<' . DESTINO . '>', 250)
+            && $trocar('DATA', 354)
+            && $trocar($mensagem . '.', 250);
+        if ($ok) fwrite($canal, "QUIT\r\n");
+        return $ok;
+    } finally {
+        fclose($canal);
+    }
 }
 
 function enviar(array $dados, string $senha): bool
@@ -129,6 +195,7 @@ function enviar(array $dados, string $senha): bool
         chunk_split(base64_encode(implode("\r\n", $linhas))),
     ]);
 
+    if (!temCurlSmtp()) return enviarComTls($mensagem, $senha);
     $stream = fopen('php://memory', 'w+');
     fwrite($stream, $mensagem);
     rewind($stream);
@@ -181,22 +248,29 @@ function processar(array $dados, string $senha): void
 
 try {
     date_default_timezone_set('America/Sao_Paulo');
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    $verificar = $_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['verificar'] ?? '') === '1';
+    if (!$verificar && $_SERVER['REQUEST_METHOD'] !== 'POST') {
         header('Allow: POST');
         responder(405);
     }
-    if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0])) !== 'application/json') responder(415);
-    if (isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE'] !== 'same-origin') responder(403);
-    $corpo = file_get_contents('php://input', false, null, 0, 16385);
-    if (strlen($corpo) > 16384) responder(413);
-    $entrada = json_decode($corpo, true, 8);
-    if (!is_array($entrada) || ($entrada['site'] ?? '') !== '') responder(400);
-    $dados = validar($entrada);
-    $senha = senhaSmtp();
-    if ($senha === '' || $senha === 'SUBSTITUA_PELA_SENHA_DA_CAIXA' || !function_exists('curl_init') || !in_array('smtps', curl_version()['protocols'], true)) {
-        responder(503);
+    if (!$verificar) {
+        if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0])) !== 'application/json') responder(415);
+        if (isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE'] !== 'same-origin') responder(403);
+        $corpo = file_get_contents('php://input', false, null, 0, 16385);
+        if (strlen($corpo) > 16384) responder(413);
+        $entrada = json_decode($corpo, true, 8);
+        if (!is_array($entrada) || ($entrada['site'] ?? '') !== '') responder(400);
+        $dados = validar($entrada);
     }
+
+    $senha = senhaSmtp();
+    if (!temCurlSmtp() && (!function_exists('stream_socket_client') || !extension_loaded('openssl'))) {
+        configuracaoIndisponivel('TRANSPORTE');
+    }
+    if (!is_writable(sys_get_temp_dir())) configuracaoIndisponivel('TEMPORARIO');
+    // Verificação local. Não abre conexão nem tenta autenticação.
+    if ($verificar) responder(200, ['codigo' => 'CONFIGURACAO_LIDA']);
     processar($dados, $senha);
 } catch (Throwable $erro) {
-    responder(503);
+    configuracaoIndisponivel('INTERNO');
 }
