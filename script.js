@@ -83,16 +83,12 @@ var Cadastro = (() => {
         if (!planos.some(p => titulo(p) === v)) return "Escolha um plano.";
         break;
       case "vencimento":
-        if (!["05","10","15","20","25"].includes(v)) return "Escolha o dia de vencimento.";
-        break;
-      case "turno":
-        if (!["Manhã", "Tarde"].includes(v)) return "Escolha o turno.";
+        if (!["05","10","15","20","25"].includes(v)) return "Escolha o dia de cobrança.";
         break;
       case "lgpd":
         if (v !== "Autorizado") return "Marque a autorização para continuar.";
         break;
       case "referencia":
-      case "obs":
         if (v.length > 500) return "Use até 500 caracteres.";
         break;
       default:
@@ -105,15 +101,12 @@ var Cadastro = (() => {
   const campos = {
     nome: "Nome", cpf: "CPF", nascimento: "Nascimento", telefone: "WhatsApp", email: "E-mail",
     cep: "CEP", rua: "Rua", numero: "Número", bairro: "Bairro", cidade: "Cidade",
-    referencia: "Referência", plano: "Plano", vencimento: "Vencimento", turno: "Turno",
-    obs: "Observações", lgpd: "Autorização"
+    referencia: "Referência", plano: "Plano", vencimento: "Dia de cobrança", lgpd: "Autorização"
   };
   return { planos, titulo, digitos, limparNome, nomeValido, cpfValido, hoje, limite, erro, campos };
 })();
 
 // Configuração e comportamento da página.
-const WHATSAPP = "5586994542188";
-const PLANILHA_URL = ""; // URL /exec da implantação do Apps Script, se habilitado.
 const REDES = { Instagram: "", Facebook: "", YouTube: "" };
 const { planos, titulo, digitos, limparNome, hoje, limite, erro, campos } = Cadastro;
 
@@ -342,7 +335,7 @@ function mostrar(indice, focar = true) {
   etapas.forEach((grupo, i) => grupo.classList.toggle("on", i === etapa));
   form.querySelectorAll(".steps span").forEach((s, i) => s.classList.toggle("on", i <= etapa));
   $("#back").hidden = etapa === 0;
-  $("#next").textContent = etapa < 2 ? "Continuar" : PLANILHA_URL ? "Enviar cadastro" : "Revisar dados";
+  $("#next").textContent = etapa < 2 ? "Continuar" : "Enviar cadastro";
   if (focar) {
     const legenda = etapas[etapa].querySelector("legend");
     legenda.tabIndex = -1;
@@ -363,47 +356,15 @@ $("#back").onclick = () => {
   if (etapa > 0 && !enviando) mostrar(etapa - 1);
 };
 
-function resumo(dados, salvo) {
-  const linhas = Object.keys(campos).filter(k => k !== "lgpd" && dados[k]).map(k => {
-    const valor = k === "nascimento" ? dados[k].split("-").reverse().join("/") : dados[k];
-    return campos[k] + ": " + valor;
-  });
-  $("#sum").textContent = "*Cadastro GR Net Telecom*\n" + linhas.join("\n");
-  // Somente o plano, de uma lista fixa, pode entrar na URL.
-  const texto = salvo ? "Olá! Enviei meu cadastro pelo site." : "Olá! Quero contratar o plano " + dados.plano + ".";
-  $("#send").href = "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent(texto);
-  $("#okt").textContent = salvo ? "Cadastro recebido" : "Confira seus dados";
-  $("#okp").textContent = salvo ? "Nossa equipe vai entrar em contato." :
-    "O cadastro ainda não foi enviado. Confira os dados, toque em Copiar dados e cole a mensagem na conversa com a GR Net Telecom no WhatsApp.";
-  $("#copy-status").textContent = "";
-  $("#edit").hidden = salvo;
-  $("#copy").hidden = salvo;
-  $("#sum").hidden = salvo;
+function confirmarEnvio() {
+  consulta?.abort();
+  form.reset();
+  destacar();
   form.hidden = true;
   $("#ok").hidden = false;
   $("#ok").scrollIntoView();
-  $("#okt").tabIndex = -1;
   $("#okt").focus({ preventScroll: true });
-  if (salvo) {
-    form.reset();
-    $("#sum").textContent = "";
-  }
 }
-
-$("#edit").onclick = () => {
-  $("#ok").hidden = true;
-  $("#sum").textContent = "";
-  form.hidden = false;
-  mostrar(0);
-};
-$("#copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText($("#sum").textContent);
-    $("#copy-status").textContent = "Dados copiados. Cole e envie na conversa do WhatsApp.";
-  } catch {
-    $("#copy-status").textContent = "Selecione o texto acima e copie manualmente.";
-  }
-};
 
 form.onsubmit = async evento => {
   evento.preventDefault();
@@ -414,7 +375,7 @@ form.onsubmit = async evento => {
   const dados = Object.fromEntries(new FormData(form));
   dados.lgpd = el.lgpd.checked ? "Autorizado" : "";
   for (const grupo of etapas.slice(0, etapa + 1)) {
-    for (const campo of grupo.querySelectorAll("input,select,textarea")) {
+    for (const campo of grupo.querySelectorAll("input,select")) {
       if (!validar(campo, dia)) {
         falha(campo);
         return;
@@ -422,7 +383,6 @@ form.onsubmit = async evento => {
     }
   }
   if (etapa < 2) return mostrar(etapa + 1);
-  if (!PLANILHA_URL) return resumo(dados, false);
 
   enviando = true;
   $("#next").disabled = $("#back").disabled = true;
@@ -430,14 +390,17 @@ form.onsubmit = async evento => {
   $("#next").textContent = "Enviando…";
   const controle = new AbortController();
   const timer = setTimeout(() => controle.abort(), 20000);
-  let resposta;
+  let resposta, status;
   try {
-    const r = await fetch(PLANILHA_URL, {
-      method: "POST", body: JSON.stringify(dados), signal: controle.signal, referrerPolicy: "no-referrer"
+    const r = await fetch("cadastro.php", {
+      method: "POST", mode: "same-origin", redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dados), signal: controle.signal, referrerPolicy: "no-referrer"
     });
-    if (r.ok) resposta = await r.json();
+    status = r.status;
+    resposta = await r.json();
   } catch {
-    // Uma falha de rede não confirma nem descarta a gravação.
+    // Uma falha de rede pode ocorrer depois que o servidor aceitou a mensagem.
   } finally {
     clearTimeout(timer);
     enviando = false;
@@ -445,12 +408,16 @@ form.onsubmit = async evento => {
     $("#next").disabled = $("#back").disabled = false;
     $("#next").textContent = "Enviar cadastro";
   }
-  if (resposta?.ok === true) return resumo(dados, true);
-  if (resposta && Object.hasOwn(campos, resposta.campo)) {
+  if (status === 200 && resposta?.ok === true) return confirmarEnvio();
+  if (status === 422 && resposta && Object.hasOwn(campos, resposta.campo)) {
     falha(el[resposta.campo], resposta.mensagem || "Confira o campo destacado.");
     return;
   }
-  $("#err").textContent = "Não foi possível confirmar o envio. Confira com a equipe pelo WhatsApp antes de reenviar.";
+  $("#err").textContent = status === 429
+    ? "Muitas tentativas. Aguarde alguns minutos antes de tentar novamente."
+    : status === 503
+      ? "O envio está indisponível. Tente mais tarde ou fale conosco pelo WhatsApp."
+      : "Não foi possível confirmar o envio. Confira com a equipe pelo WhatsApp antes de reenviar.";
 };
 
 mostrar(0, false);

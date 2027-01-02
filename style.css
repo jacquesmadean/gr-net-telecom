@@ -18,20 +18,17 @@ nav a{color:var(--txt);text-decoration:none;margin-left:18px;font-size:.95rem}@m
 form{max-width:640px;margin:auto}.steps{display:flex;gap:6px;margin-bottom:20px}.steps span{flex:1;height:6px;border-radius:4px;background:var(--line)}.steps span.on{background:var(--cyan)}
 fieldset{border:0;display:none;min-width:0}fieldset.on{display:block}legend{font-weight:800;font-size:1.2rem;margin-bottom:12px}
 label{display:block;margin-top:12px;font-size:.9rem;color:var(--mut)}
-input,select,textarea{width:100%;margin-top:4px;padding:12px;border-radius:10px;border:1px solid var(--line);background:#06102a;color:var(--txt);font:inherit}
+input,select{width:100%;margin-top:4px;padding:12px;border-radius:10px;border:1px solid var(--line);background:#06102a;color:var(--txt);font:inherit}
 input[type=checkbox]{width:auto;margin-right:8px}.err{color:#ff8f8f;min-height:1.5em;margin-top:10px}.nav{display:flex;justify-content:space-between;gap:10px;margin-top:8px}.hp{position:absolute;left:-9999px}
 details{margin-bottom:10px}summary{cursor:pointer;font-weight:700}details p{margin-top:8px;color:var(--mut)}
-pre{white-space:pre-wrap;background:#06102a;padding:14px;border-radius:10px;margin:14px 0;font-size:.9rem;text-align:left}
 footer{border-top:1px solid var(--line);padding:30px 0 90px;text-align:center;color:var(--mut)}
 .float{position:fixed;right:16px;bottom:16px;z-index:10;box-shadow:0 6px 20px #0008}
 [hidden]{display:none!important}
-input,select,textarea{font-size:1rem;scroll-margin-top:90px}
+input,select{font-size:1rem;scroll-margin-top:90px}
 input[type=date]{color-scheme:dark;min-width:0;display:block}
 [aria-invalid=true]{outline:2px solid #ff8f8f}
 :focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
 .hint{font-size:.93rem;color:var(--mut)}
-#ok .btn{margin:5px 0}
-#sum{overflow-wrap:anywhere}
 #f,#ok{scroll-margin-top:12px}
 @media(max-width:700px){body:has(#cadastro:focus-within) .float{display:none}.float{padding:10px 14px}nav a.btn{margin:0}}
 #ajuda > .card{text-align:center}
@@ -48,3 +45,8 @@ input[type=date]{color-scheme:dark;min-width:0;display:block}
 #f .valido{border-color:#46bb91}
 #f [aria-invalid=true]{border-color:#ff8f8f}
 #err:empty{display:none}
+.nav{flex-wrap:wrap;align-items:center}
+#back{border:0;text-decoration:underline;padding-inline:4px;color:var(--cyan)}
+#next:disabled{opacity:.7;cursor:wait}
+#ok h3{color:#78e5b1;margin-bottom:8px}
+@media(max-width:380px){#next{padding-inline:14px}}
