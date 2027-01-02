@@ -4,7 +4,7 @@ O cadastro exige nome e sobrenome, 18 anos completos e CPF com dígitos verifica
 
 ## Hostinger
 
-1. Use PHP 8.1 ou superior com cURL e SMTPS ou com OpenSSL e `stream_socket_client`. O envio usa `smtp.hostinger.com` na porta 465 com TLS.
+1. Usado PHP 8.1 ou superior com cURL e SMTPS ou com OpenSSL e `stream_socket_client`. O envio usa `smtp.hostinger.com` na porta 465 com TLS.
 2. Crie `gernet-smtp.php` ao lado de `public_html`, fora da pasta pública e do GitHub. Use permissão 600 e substitua o texto pela senha da caixa do remetente. A variável de ambiente `GERNET_SMTP_PASSWORD`, se definida e preenchida, tem prioridade.
 
 ```php
